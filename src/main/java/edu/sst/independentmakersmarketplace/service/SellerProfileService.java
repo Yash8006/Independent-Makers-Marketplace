@@ -1,19 +1,18 @@
 package edu.sst.independentmakersmarketplace.service;
 
 import edu.sst.independentmakersmarketplace.dto.*;
+import edu.sst.independentmakersmarketplace.exception.*;
 import edu.sst.independentmakersmarketplace.entity.SellerProfile;
 import edu.sst.independentmakersmarketplace.repository.SellerProfileRepository;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.web.server.ResponseStatusException;
 
-import java.util.List;
+import java.sql.SQLException;
+import java.util.Collection;
+import java.util.LinkedHashSet;
 import java.util.Locale;
 import java.util.Set;
-
-import static org.springframework.http.HttpStatus.CONFLICT;
-import static org.springframework.http.HttpStatus.NOT_FOUND;
 
 @Service
 @Transactional(readOnly = true)
@@ -29,8 +28,9 @@ public class SellerProfileService {
         return save(new SellerProfile(), request.shopName(), request.email(), request.description(), request.tags());
     }
 
-    public List<SellerProfileResponse> findAll() {
-        return profiles.findAll().stream().map(this::toResponse).toList();
+    public SellerProfilePageResponse findAll(int page, int size) {
+        var results = Pages.byId(page, size, pageable -> profiles.findAll(pageable));
+        return new SellerProfilePageResponse(results.map(this::toResponse));
     }
 
     public SellerProfileResponse findById(Long id) {
@@ -49,36 +49,41 @@ public class SellerProfileService {
                 request.shopName() == null ? profile.getShopName() : request.shopName(),
                 request.email() == null ? profile.getEmail() : request.email(),
                 request.description() == null ? profile.getDescription() : request.description(),
-                request.tags() == null ? Set.copyOf(profile.getTags()) : request.tags());
+                request.tags() == null ? profile.getTags() : request.tags());
     }
 
-    public List<SellerProfileResponse> searchByTag(String tag) {
-        return profiles.findDistinctByTag(tag).stream().map(this::toResponse).toList();
+    public SellerProfilePageResponse searchByTag(String tag, int page, int size) {
+        var results = Pages.byId(page, size, pageable -> profiles.findDistinctByTag(tag, pageable));
+        return new SellerProfilePageResponse(results.map(this::toResponse));
     }
 
     private SellerProfile requireProfile(Long id) {
         return profiles.findById(id)
-                .orElseThrow(() -> new ResponseStatusException(NOT_FOUND, "Seller profile not found"));
+                .orElseThrow(() -> new SellerProfileNotFoundException(id));
     }
 
-    private SellerProfileResponse save(SellerProfile profile, String shopName, String email, String description, Set<String> tags) {
+    private SellerProfileResponse save(SellerProfile profile, String shopName, String email,
+            String description, Collection<String> tags) {
         String contact = email.strip().toLowerCase(Locale.ROOT);
         boolean taken = profiles.findByEmailIgnoreCase(contact)
                 .filter(other -> !other.getId().equals(profile.getId()))
                 .isPresent();
         if (taken) {
-            throw new ResponseStatusException(CONFLICT, "Email already in use");
+            throw new DuplicateSellerProfileEmailException();
         }
 
         profile.setShopName(shopName.strip());
         profile.setEmail(contact);
         profile.setDescription(description.strip());
-        profile.setTags(tags);
+        profile.setTags(new LinkedHashSet<>(tags));
         try {
             return toResponse(profiles.saveAndFlush(profile));
         } catch (DataIntegrityViolationException ex) {
             // Concurrent requests can pass the email check before either commits.
-            throw new ResponseStatusException(CONFLICT, "Email already in use", ex);
+            if (ex.getMostSpecificCause() instanceof SQLException sql && "23505".equals(sql.getSQLState())) {
+                throw new DuplicateSellerProfileEmailException();
+            }
+            throw ex;
         }
     }
 

@@ -1,18 +1,17 @@
 package edu.sst.independentmakersmarketplace.service;
 
 import edu.sst.independentmakersmarketplace.dto.*;
+import edu.sst.independentmakersmarketplace.exception.*;
 import edu.sst.independentmakersmarketplace.entity.SellerProfile;
 import edu.sst.independentmakersmarketplace.repository.SellerProfileRepository;
 import edu.sst.independentmakersmarketplace.entity.Product;
 import edu.sst.independentmakersmarketplace.repository.ProductRepository;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.web.server.ResponseStatusException;
 
-import java.util.List;
+import java.util.Collection;
+import java.util.LinkedHashSet;
 import java.util.Set;
-
-import static org.springframework.http.HttpStatus.NOT_FOUND;
 
 @Service
 @Transactional(readOnly = true)
@@ -30,8 +29,9 @@ public class ProductService {
         return save(new Product(), request.name(), request.description(), request.tags(), request.ownerId());
     }
 
-    public List<ProductResponse> findAll() {
-        return products.findAll().stream().map(this::toResponse).toList();
+    public ProductPageResponse findAll(int page, int size) {
+        var results = Pages.byId(page, size, pageable -> products.findAll(pageable));
+        return new ProductPageResponse(results.map(this::toResponse));
     }
 
     public ProductResponse findById(Long id) {
@@ -49,34 +49,37 @@ public class ProductService {
         return save(product,
                 request.name() == null ? product.getName() : request.name(),
                 request.description() == null ? product.getDescription() : request.description(),
-                request.tags() == null ? Set.copyOf(product.getTags()) : request.tags(),
+                request.tags() == null ? product.getTags() : request.tags(),
                 request.ownerId() == null ? product.getOwner().getId() : request.ownerId());
     }
 
-    public List<ProductResponse> searchByTag(String tag) {
-        return products.findDistinctByTag(tag).stream().map(this::toResponse).toList();
+    public ProductPageResponse searchByTag(String tag, int page, int size) {
+        var results = Pages.byId(page, size, pageable -> products.findDistinctByTag(tag, pageable));
+        return new ProductPageResponse(results.map(this::toResponse));
     }
 
-    public List<ProductResponse> findByOwnerId(Long ownerId) {
+    public ProductPageResponse findByOwnerId(Long ownerId, int page, int size) {
         requireOwner(ownerId);
-        return products.findByOwner_Id(ownerId).stream().map(this::toResponse).toList();
+        var results = Pages.byId(page, size, pageable -> products.findByOwner_Id(ownerId, pageable));
+        return new ProductPageResponse(results.map(this::toResponse));
     }
 
     private SellerProfile requireOwner(Long ownerId) {
         return profiles.findById(ownerId)
-                .orElseThrow(() -> new ResponseStatusException(NOT_FOUND, "Seller profile not found"));
+                .orElseThrow(() -> new SellerProfileNotFoundException(ownerId));
     }
 
     private Product requireProduct(Long id) {
         return products.findById(id)
-                .orElseThrow(() -> new ResponseStatusException(NOT_FOUND, "Product not found"));
+                .orElseThrow(() -> new ProductNotFoundException(id));
     }
 
-    private ProductResponse save(Product product, String name, String description, Set<String> tags, Long ownerId) {
+    private ProductResponse save(Product product, String name, String description,
+            Collection<String> tags, Long ownerId) {
         product.setOwner(requireOwner(ownerId));
         product.setName(name.strip());
         product.setDescription(description.strip());
-        product.setTags(tags);
+        product.setTags(new LinkedHashSet<>(tags));
         return toResponse(products.save(product));
     }
 

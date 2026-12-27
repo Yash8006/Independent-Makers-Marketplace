@@ -1,23 +1,33 @@
-# Independent Makers Marketplace
+# Independent Makers Marketplace — Lab 03
 
-Lab 02 covers seller profiles and their product listings. A seller can own several products. Each product belongs to one existing seller.
+The API stores seller profiles and their product listings in PostgreSQL. Lab 03 adds input validation, paged collection responses and a common error format to the 13 Lab 02 routes.
 
-## Run locally
+## Setup
 
-Use Java 17 and PostgreSQL. Create a database with a local role that can create tables. For example, if your PostgreSQL role matches your system username, run
+Use JDK 17 and PostgreSQL. The Maven wrapper downloads Maven. These commands assume your PostgreSQL role matches your system username and can create databases and tables.
 
 ```sh
-createdb makers
 export DB_USER="$(whoami)"
-./mvnw package
+createdb makers
+createdb makers_test
+./mvnw verify
 java -jar target/independent-makers-marketplace-0.0.1-SNAPSHOT.jar
 ```
 
-Set `DB_PASSWORD` in your environment if the role needs a password. Set `DB_URL` to override `jdbc:postgresql://localhost:5432/makers`. Hibernate creates or updates the tables at startup. On Windows use `mvnw.cmd` for the build.
+Skip the first database creation if you already have the Lab 02 database. Keep the test database separate and empty. The tests roll back their changes. On Windows use `mvnw.cmd`. If the wrapper lacks execute permission on macOS or Linux, run `chmod +x mvnw`.
 
-## Try the API
+| Setting | Default |
+| --- | --- |
+| DB_USER | Required PostgreSQL username |
+| DB_PASSWORD | Empty. Supply it through the environment if needed. |
+| DB_URL | jdbc:postgresql://localhost:5432/makers |
+| TEST_DB_URL | jdbc:postgresql://localhost:5432/makers_test |
 
-Start with an empty database. Use the returned profile ID in place of 1 in the listing request and owner lookup.
+Hibernate updates the tables at startup. To run the API alone, use `./mvnw spring-boot:run`.
+
+## Requests
+
+Send JSON with `Content-Type: application/json`. Start with the examples below and substitute the returned IDs in later requests.
 
 ```sh
 api=http://localhost:8080/api
@@ -27,42 +37,52 @@ curl -i "$api/profiles" -H 'Content-Type: application/json' \
 curl -i "$api/listings" -H 'Content-Type: application/json' \
   -d '{"name":"Glazed tea mug","description":"Handmade blue stoneware mug","tags":["drinkware"],"ownerId":1}'
 
-curl "$api/profiles/search?tag=Ceramics"
-curl "$api/listings/search?tag=DRINKWARE"
+curl "$api/profiles/search?tag=CeRaMiCs&page=0&size=5"
+curl "$api/listings/search?tag=drinkware"
 curl "$api/listings/by-owner/1"
+curl -i -X PATCH "$api/listings/1" -H 'Content-Type: application/json' -d '{"tags":[]}'
 ```
 
-## Request and response fields
-
-- A profile has `shopName`, `email`, `description` and `tags`. Contact emails are stored in lowercase and must be unique.
-- A listing has `name`, `description`, `tags` and `ownerId`. The owner ID keeps responses small and lets a seller's details change independently of the product.
-- Each resource has separate create, replace, patch and response DTOs. Responses add the generated `id`. Send only editable fields in requests.
-- POST and PUT require every editable field. Text must be nonblank. Tags are an array of nonblank strings. An empty array clears the tags.
-- PATCH treats an explicit null like an omitted field. Both keep the old value. A supplied tag array replaces the entire set.
-
-## Request checklist
-
-Use the IDs from the example above. All paths below start with `/api`. Send JSON for writes.
-
-| Method | Profile example | Listing example | Expected result |
+| Method | Profiles | Listings | Success |
 | --- | --- | --- | --- |
-| POST | /profiles | /listings | 201 with generated ID |
-| GET | /profiles | /listings | 200 with an array |
-| GET | /profiles/1 | /listings/1 | 200 with the saved fields and ID |
-| GET | /profiles/search?tag=CERAMICS | /listings/search?tag=Drinkware | 200 with each matching record once |
-| GET | | /listings/by-owner/1 | 200 with this seller's products |
-| PATCH | /profiles/1 | /listings/1 | 200 with only the supplied fields changed |
-| PUT | /profiles/1 | /listings/1 | 200 with the same ID and all editable fields replaced |
+| POST | /api/profiles | /api/listings | 201 with generated ID |
+| GET | /api/profiles | /api/listings | 200 with a page |
+| GET | /api/profiles/{id} | /api/listings/{id} | 200 with one record |
+| PUT | /api/profiles/{id} | /api/listings/{id} | 200 with the replacement and original ID |
+| PATCH | /api/profiles/{id} | /api/listings/{id} | 200 with the updated record |
+| GET | /api/profiles/search?tag=ceramics | /api/listings/search?tag=drinkware | 200 with a page of exact, case-insensitive matches |
+| GET | | /api/listings/by-owner/{ownerId} | 200 with the seller's listings |
 
-For each resource, send `{"description":"Updated description"}` with PATCH. Compare the response with the previous GET. Only the description should change. Repeat with `{"description":null}` and check that the updated text remains. For PUT, edit the original POST body and change the tags. Search for the old and new tags to confirm the replacement.
+POST and PUT require all fields shown in their respective examples. PATCH accepts any subset. Omitted values stay unchanged, `{}` is a no-op, `null` returns 400 and `[]` clears tags. A supplied tag array replaces the previous tags.
 
-- Search for a partial tag such as `ceram` or an absent tag. Expect 200 and `[]`. A seller with no listings also returns `[]` for the owner lookup.
-- Try a blank name, an incomplete PUT or a fractional owner ID. Expect 400.
-- Request an unknown ID, use a missing owner in a listing, or look up that owner's listings. Expect 404.
-- Create another seller with `CLAY@example.test` while Clay Studio exists. Expect 409.
-- Restart the application against the same database and repeat both GET-by-ID requests and the owner lookup.
+- Names must have 2–100 characters and descriptions 5–1000 after trimming.
+- Email must be valid, at most 254 characters and unique regardless of case.
+- Supply 0–10 tags. Each tag and the search term must have 1–40 characters after trimming.
+- IDs must be positive integers. Each product references an existing profile through `ownerId`.
+
+## Pagination and errors
+
+All five collection routes accept zero-based `page` (default 0) and `size` (default 10, range 1–100). Results are sorted by ascending ID. A page beyond the last one has empty content and retains the matching totals. A search with no matches returns
+
+```json
+{"content":[],"page":0,"size":10,"totalElements":0,"totalPages":0,"first":true,"last":true}
+```
+
+For example, `GET /api/listings?size=0` returns HTTP 400 with a field message like
+
+```json
+{"status":400,"message":"Invalid request parameters","path":"/api/listings","errors":{"size":"must be greater than or equal to 1"}}
+```
+
+Missing profiles, owners and listings return 404. A duplicate contact email returns 409. Non-field errors use an empty `errors` object. The server logs unexpected failures and returns 500 with the message `Internal server error`.
 
 ## Verification
 
-Built with Java 17 and the Maven wrapper. Against PostgreSQL 17, 48 HTTP requests passed across all 13 endpoints, including the error and update cases above. After restarting the packaged application, three more requests confirmed the saved profile, listing and owner relationship.
-# Independent-Makers-Marketplace
+Run `./mvnw test` for the executable request checks. All six tests passed with Java 17 and PostgreSQL 17.
+
+- Create sellers and products, then check all five paged queries, distinct tag counts, ordering, empty pages and out-of-range requests.
+- Check PUT, PATCH, omitted fields, explicit nulls, tag clearing and unchanged data after failed writes.
+- Check unknown records, owner references and email conflicts.
+- Send malformed JSON, invalid IDs, parameters and request types. Verify 400, 405 and 415 responses.
+- Check trimmed length limits and large page indices.
+- Simulate a failure in a test-only controller and verify the exact 500 response. The stack trace logged by this test is expected.

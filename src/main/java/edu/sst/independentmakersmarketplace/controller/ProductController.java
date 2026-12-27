@@ -3,12 +3,13 @@ package edu.sst.independentmakersmarketplace.controller;
 import edu.sst.independentmakersmarketplace.dto.*;
 import edu.sst.independentmakersmarketplace.service.ProductService;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
 import jakarta.validation.constraints.Positive;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.*;
-
-import java.util.List;
 
 @RestController
 @RequestMapping("/api/listings")
@@ -26,8 +27,10 @@ public class ProductController {
     }
 
     @GetMapping
-    public List<ProductResponse> findAll() {
-        return service.findAll();
+    public ProductPageResponse findAll(
+            @RequestParam(defaultValue = "0") @Min(0) int page,
+            @RequestParam(defaultValue = "10") @Min(1) @Max(100) int size) {
+        return service.findAll(page, size);
     }
 
     @GetMapping("/{id}")
@@ -48,12 +51,18 @@ public class ProductController {
     }
 
     @GetMapping("/search")
-    public List<ProductResponse> searchByTag(@RequestParam @NotBlank String tag) {
-        return service.searchByTag(tag.strip());
+    public ProductPageResponse searchByTag(
+            @RequestParam @NotBlank @Size(max = 40) String tag,
+            @RequestParam(defaultValue = "0") @Min(0) int page,
+            @RequestParam(defaultValue = "10") @Min(1) @Max(100) int size) {
+        return service.searchByTag(tag.strip(), page, size);
     }
 
     @GetMapping("/by-owner/{ownerId}")
-    public List<ProductResponse> findByOwnerId(@PathVariable @Positive Long ownerId) {
-        return service.findByOwnerId(ownerId);
+    public ProductPageResponse findByOwnerId(
+            @PathVariable @Positive Long ownerId,
+            @RequestParam(defaultValue = "0") @Min(0) int page,
+            @RequestParam(defaultValue = "10") @Min(1) @Max(100) int size) {
+        return service.findByOwnerId(ownerId, page, size);
     }
 }
